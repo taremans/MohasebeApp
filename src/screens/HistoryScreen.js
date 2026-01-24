@@ -1,39 +1,66 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, ScrollView, StyleSheet, ActivityIndicator, RefreshControl, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import api from '../services/api';
+import { useLanguage } from '../context/LanguageContext';
+import { colors, spacing, typography, shadows } from '../theme/theme';
+import { Ionicons } from '@expo/vector-icons';
 
 const HistoryScreen = ({ route }) => {
+    const { i18n } = useLanguage();
     const { userId, userName } = route.params || {};
 
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [weeklyData, setWeeklyData] = useState([]);
+    const [viewMode, setViewMode] = useState('week'); // 'week' or 'month'
+    const [referenceDate, setReferenceDate] = useState(new Date());
 
-    // We don't really need 'dates' state if we just calculate it in render or fetch
-    // but improving logic:
+    const formatDate = (date) => {
+        const d = new Date(date);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    };
 
-    const getLast7Days = () => {
-        const result = [];
-        for (let i = 0; i < 7; i++) {
-            const d = new Date();
-            d.setDate(d.getDate() - i);
-            result.push(d);
+    const getPeriodRange = () => {
+        const days = [];
+        const start = new Date(referenceDate);
+
+        if (viewMode === 'week') {
+            // Start of the week (7 days ending at referenceDate, newest first)
+            for (let i = 0; i < 7; i++) {
+                const d = new Date(start);
+                d.setDate(d.getDate() - i);
+                days.push(d);
+            }
+        } else {
+            // Full month based on referenceDate, newest first
+            const year = start.getFullYear();
+            const month = start.getMonth();
+            const lastDay = new Date(year, month + 1, 0).getDate();
+            for (let i = lastDay; i >= 1; i--) {
+                days.push(new Date(year, month, i));
+            }
         }
-        return result.reverse();
+        return days;
     };
 
     const fetchHistory = useCallback(async () => {
         try {
-            const days = getLast7Days();
+            const days = getPeriodRange();
 
-            const startDate = days[0].toISOString();
-            const endDate = days[6].toISOString();
+            // For API, we need a range. getPeriodRange returns newest first, so [0] is max, [last] is min.
+            // But we add 1 day to end date to ensure the whole last day is included in UTC filtering if backend is strict.
+            const minDate = new Date(days[days.length - 1]);
+            const maxDate = new Date(days[0]);
 
             const params = {
-                StartDate: startDate,
-                EndDate: endDate,
-                MaxResultCount: 10
+                StartDate: minDate.toISOString(),
+                EndDate: maxDate.toISOString(),
+                MaxResultCount: 100
             };
 
             if (userId) {
@@ -41,11 +68,11 @@ const HistoryScreen = ({ route }) => {
             }
 
             const response = await api.get('/api/app/daily-activity-log', { params });
-
             const items = response.data.items || [];
 
             const mappedData = days.map(date => {
-                const dateStr = date.toISOString().split('T')[0];
+                const dateStr = formatDate(date);
+                // The item.date from backend usually comes as YYYY-MM-DDTHH:mm:ss
                 const log = items.find(item => item.date.startsWith(dateStr));
                 return {
                     date: date,
@@ -61,15 +88,39 @@ const HistoryScreen = ({ route }) => {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [userId]);
+    }, [userId, viewMode, referenceDate]);
 
-    useEffect(() => {
-        fetchHistory();
-    }, [fetchHistory]);
+    useFocusEffect(
+        useCallback(() => {
+            fetchHistory();
+        }, [fetchHistory])
+    );
 
     const onRefresh = () => {
         setRefreshing(true);
         fetchHistory();
+    };
+
+    const navigatePeriod = (direction) => {
+        const newDate = new Date(referenceDate);
+        if (viewMode === 'week') {
+            newDate.setDate(newDate.getDate() + (direction * 7));
+        } else {
+            newDate.setMonth(newDate.getMonth() + direction);
+        }
+        setReferenceDate(newDate);
+    };
+
+    const getPeriodLabel = () => {
+        const locale = i18n.locale.startsWith('ar') ? 'ar-EG' : 'en-US';
+        if (viewMode === 'week') {
+            const end = new Date(referenceDate);
+            const start = new Date(end);
+            start.setDate(start.getDate() - 6);
+            return `${start.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} - ${end.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+        } else {
+            return referenceDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+        }
     };
 
     const renderCell = (active, label) => (
@@ -81,13 +132,23 @@ const HistoryScreen = ({ route }) => {
     const renderRow = (dayData) => {
         const d = dayData.date;
         const log = dayData.log || {};
-        const dayName = d.toLocaleDateString('en-US', { weekday: 'short' });
+        const daysShort = [
+            i18n.t('days.sun'),
+            i18n.t('days.mon'),
+            i18n.t('days.tue'),
+            i18n.t('days.wed'),
+            i18n.t('days.thu'),
+            i18n.t('days.fri'),
+            i18n.t('days.sat'),
+        ];
+        const dayName = daysShort[d.getDay()];
+        const isToday = d.toDateString() === new Date().toDateString();
 
         return (
-            <View key={d.toISOString()} style={styles.row}>
-                <View style={[styles.cell, styles.dateCell]}>
-                    <Text style={styles.dayText}>{dayName}</Text>
-                    <Text style={styles.dateText}>{d.getDate()}</Text>
+            <View key={d.toISOString()} style={[styles.row, isToday && styles.todayRow]}>
+                <View style={[styles.cell, styles.dateCell, isToday && styles.todayDateCell]}>
+                    <Text style={[styles.dayText, isToday && styles.todayText]}>{dayName}</Text>
+                    <Text style={[styles.dateText, isToday && styles.todayText]}>{d.getDate()}</Text>
                 </View>
 
                 {renderCell(log.fajr)}
@@ -109,7 +170,7 @@ const HistoryScreen = ({ route }) => {
     if (loading) {
         return (
             <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#4F46E5" />
+                <ActivityIndicator size="large" color={colors.primary} />
             </View>
         );
     }
@@ -119,31 +180,70 @@ const HistoryScreen = ({ route }) => {
             <View style={styles.container}>
                 {userName && (
                     <View style={styles.userHeader}>
-                        <Text style={styles.userHeaderText}>Viewing logs for: {userName}</Text>
+                        <Text style={styles.userHeaderText}>{i18n.t('historyScreen.viewingLogs', { name: userName })}</Text>
                     </View>
                 )}
+
+                <View style={styles.titleContainer}>
+                    <View style={styles.titleRow}>
+                        <View>
+                            <Text style={styles.title}>{i18n.t('historyScreen.title')}</Text>
+                            <Text style={styles.subtitle}>{i18n.t('historyScreen.subtitle')}</Text>
+                        </View>
+                        <View style={styles.modeSwitcher}>
+                            <TouchableOpacity
+                                style={[styles.modeButton, viewMode === 'week' && styles.modeButtonActive]}
+                                onPress={() => setViewMode('week')}
+                            >
+                                <Text style={[styles.modeButtonText, viewMode === 'week' && styles.modeButtonTextActive]}>
+                                    {i18n.t('historyScreen.week')}
+                                </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.modeButton, viewMode === 'month' && styles.modeButtonActive]}
+                                onPress={() => setViewMode('month')}
+                            >
+                                <Text style={[styles.modeButtonText, viewMode === 'month' && styles.modeButtonTextActive]}>
+                                    {i18n.t('historyScreen.month')}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+
+                    <View style={styles.navigationRow}>
+                        <TouchableOpacity style={styles.navBtn} onPress={() => navigatePeriod(-1)}>
+                            <Ionicons name="chevron-back" size={24} color={colors.primary} />
+                        </TouchableOpacity>
+                        <Text style={styles.periodLabel}>{getPeriodLabel()}</Text>
+                        <TouchableOpacity style={styles.navBtn} onPress={() => navigatePeriod(1)}>
+                            <Ionicons name="chevron-forward" size={24} color={colors.primary} />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
                 <ScrollView
                     horizontal
                     contentContainerStyle={styles.horizontalScroll}
+                    showsHorizontalScrollIndicator={false}
                 >
                     <ScrollView
-                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
                     >
                         {/* Header Row */}
                         <View style={[styles.row, styles.headerRow]}>
                             <View style={[styles.cell, styles.dateCell]}>
-                                <Text style={styles.headerText}>Date</Text>
+                                <Text style={styles.headerText}>{i18n.t('historyScreen.date')}</Text>
                             </View>
-                            <Text style={[styles.cell, styles.headerText]}>Fajr</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Dhuhr</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Asr</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Magh</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Isha</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Sunan</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Duha</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Witr</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Wird</Text>
-                            <Text style={[styles.cell, styles.headerText]}>Sadq</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.fajr')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.dhuhr')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.asr')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.magh')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.isha')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.sunan')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.duha')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.witr')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.wird')}</Text>
+                            <Text style={[styles.cell, styles.headerText]}>{i18n.t('historyScreen.sadq')}</Text>
                         </View>
 
                         {/* Data Rows */}
@@ -158,7 +258,7 @@ const HistoryScreen = ({ route }) => {
 const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
-        backgroundColor: '#fff',
+        backgroundColor: colors.background,
     },
     container: {
         flex: 1,
@@ -167,31 +267,98 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
+        backgroundColor: colors.background,
+    },
+    titleContainer: {
+        padding: spacing.m,
+        paddingBottom: spacing.s,
+    },
+    title: {
+        ...typography.h2,
+        color: colors.text,
+    },
+    subtitle: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        marginTop: 4,
     },
     horizontalScroll: {
-        padding: 16,
+        padding: spacing.m,
+        paddingTop: 0,
+    },
+    titleRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: spacing.m,
+    },
+    modeSwitcher: {
+        flexDirection: 'row',
+        backgroundColor: colors.surface,
+        borderRadius: 12,
+        padding: 4,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    modeButton: {
+        paddingHorizontal: spacing.m,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    modeButtonActive: {
+        backgroundColor: colors.primary,
+    },
+    modeButtonText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: colors.textSecondary,
+    },
+    modeButtonTextActive: {
+        color: 'white',
+    },
+    navigationRow: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: spacing.s,
+    },
+    navBtn: {
+        padding: spacing.s,
+    },
+    periodLabel: {
+        ...typography.body,
+        fontWeight: 'bold',
+        color: colors.text,
+        marginHorizontal: spacing.m,
+        minWidth: 150,
+        textAlign: 'center',
     },
     userHeader: {
-        padding: 16,
-        backgroundColor: '#EEF2FF',
+        padding: spacing.m,
+        backgroundColor: colors.primaryLight,
         borderBottomWidth: 1,
-        borderBottomColor: '#E0E7FF',
+        borderBottomColor: colors.primary,
     },
     userHeaderText: {
-        fontSize: 14,
-        fontWeight: 'bold',
-        color: '#4338CA',
+        ...typography.body,
+        fontWeight: '600',
+        color: colors.primaryDark,
     },
     row: {
         flexDirection: 'row',
         alignItems: 'center',
         borderBottomWidth: 1,
-        borderBottomColor: '#E5E7EB',
+        borderBottomColor: colors.border,
+        backgroundColor: colors.surface,
+    },
+    todayRow: {
+        backgroundColor: colors.primaryLight + '40',
     },
     headerRow: {
-        backgroundColor: '#F9FAFB',
-        borderTopWidth: 1,
-        borderTopColor: '#E5E7EB',
+        backgroundColor: colors.primary,
+        borderTopWidth: 0,
+        borderBottomWidth: 2,
+        borderBottomColor: colors.primaryDark,
     },
     cell: {
         width: 50,
@@ -199,34 +366,42 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         borderRightWidth: 1,
-        borderRightColor: '#E5E7EB',
+        borderRightColor: colors.border,
     },
     dateCell: {
-        width: 60,
-        backgroundColor: '#F3F4F6',
+        width: 70,
+        backgroundColor: colors.background,
+    },
+    todayDateCell: {
+        backgroundColor: colors.primary,
     },
     activeCell: {
-        backgroundColor: '#D1FAE5',
+        backgroundColor: colors.primaryLight,
     },
     checkMark: {
-        color: '#059669',
+        color: colors.primary,
         fontWeight: 'bold',
+        fontSize: 18,
     },
     headerText: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 'bold',
-        color: '#374151',
+        color: 'white',
         textAlign: 'center',
     },
     dayText: {
         fontSize: 12,
         fontWeight: 'bold',
-        color: '#111827',
+        color: colors.text,
+    },
+    todayText: {
+        color: 'white',
     },
     dateText: {
         fontSize: 10,
-        color: '#6B7280',
+        color: colors.textSecondary,
     },
 });
 
 export default HistoryScreen;
+

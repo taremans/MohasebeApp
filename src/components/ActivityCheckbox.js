@@ -1,55 +1,72 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { colors, spacing, typography, shadows } from '../theme/theme';
 
-const ActivityCheckbox = ({ label, checked, onPress, color = '#4F46E5' }) => {
+const ActivityCheckbox = ({ label, checked, onPress, color = colors.primary }) => {
   return (
-    <TouchableOpacity style={styles.container} onPress={onPress}>
-      <View style={[styles.checkbox, checked && { backgroundColor: color, borderColor: color }]}>
-        {checked && <Text style={styles.checkmark}>✓</Text>}
+    <TouchableOpacity
+      style={[
+        styles.container,
+        checked && { backgroundColor: color + '10', borderColor: color } // 10 is hex transparency ~6%
+      ]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View style={styles.content}>
+        <Text style={[
+          styles.label,
+          checked && { color: color, fontWeight: '600' }
+        ]}>
+          {label}
+        </Text>
+
+        <View style={[
+          styles.checkbox,
+          { borderColor: checked ? color : colors.textSecondary },
+          checked && { backgroundColor: color }
+        ]}>
+          {checked && <Text style={styles.checkmark}>✓</Text>}
+        </View>
       </View>
-      <Text style={styles.label}>{label}</Text>
     </TouchableOpacity>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    marginBottom: spacing.s,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    ...shadows.small,
+  },
+  content: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 8,
-    padding: 12,
-    backgroundColor: 'white',
-    borderRadius: 12,
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.05,
-    shadowRadius: 3.84,
-    elevation: 2,
+    justifyContent: 'space-between',
+    padding: spacing.m,
+    minHeight: 60,
+  },
+  label: {
+    ...typography.body,
+    fontSize: 16,
+    color: colors.text,
+    flex: 1,
+    marginRight: spacing.m,
   },
   checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     borderWidth: 2,
-    borderColor: '#E5E7EB',
-    alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    alignItems: 'center',
   },
   checkmark: {
     color: 'white',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  label: {
     fontSize: 16,
-    color: '#1F2937',
-    fontWeight: '500',
-    flex: 1, 
-    textAlign: 'left' // Adjust for RTL if needed later
+    fontWeight: 'bold',
   },
 });
 
